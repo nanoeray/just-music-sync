@@ -39,7 +39,7 @@ AddEventHandler('playerDropped', function(reason)
 end)
 
 
--- Sonradan oyuna girenler için (istersen):
+-- Sonradan oyuna girenler için:
 QBCore.Functions.CreateCallback('just-music-sync:server:getCurrent', function(source, cb)
     if not CurrentSong then
         cb(nil)

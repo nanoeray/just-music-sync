@@ -1,6 +1,6 @@
 local QBCore = exports['qb-core']:GetCoreObject()
 local musicId = "lb_phone_synced_music"
-local MaxDistance = 15.0  -- ne kadar yakında duyulsun, istersen düşür / yükselt
+local MaxDistance = 15.0  -- ne kadar yakında duyulsun
 
 local currentSourceServerId = nil
 local followThreadRunning = false
@@ -26,11 +26,9 @@ RegisterNUICallback('onStop', function(_, cb)
     cb({})
 end)
 
--- 🔊 Asıl sync burada
 RegisterNetEvent('just-music-sync:client:play', function(url, position, sourceServerId)
     if not url or url == "" then return end
 
-    -- 1) Şarkıyı başlatan kişi BEN isem, xSound ile çalmıyoruz (zaten telefondan duyuyor)
     local myServerId = GetPlayerServerId(PlayerId())
     if myServerId == sourceServerId then
         local xsound = exports['xsound']
@@ -48,7 +46,6 @@ RegisterNetEvent('just-music-sync:client:play', function(url, position, sourceSe
         xsound:Destroy(musicId)
     end
 
-    -- 2) Kaynak oyuncuyu bul; bulamıyorsak (stream edilemiyorsa) hiç çalma → uzak demektir
     local playerId = GetPlayerFromServerId(sourceServerId)
     if playerId == -1 then
         currentSourceServerId = nil
@@ -58,16 +55,13 @@ RegisterNetEvent('just-music-sync:client:play', function(url, position, sourceSe
     local ped = GetPlayerPed(playerId)
     local pos = GetEntityCoords(ped)
 
-    -- 3) 3D pozisyonlu ses, sadece yakındakiler duysun
     xsound:PlayUrlPos(musicId, url, 0.25, pos, true)
     xsound:setSoundDynamic(musicId, true)
     xsound:Distance(musicId, MaxDistance)
     xsound:setVolumeMax(musicId, 0.25)
 
-    -- 4) Pause/continue için direkt pozisyona sarıyoruz
     xsound:setTimeStamp(musicId, position)
 
-    -- 5) Kaynağın hareketine göre sesi takip eden thread
     if not followThreadRunning then
         followThreadRunning = true
 
@@ -90,7 +84,6 @@ RegisterNetEvent('just-music-sync:client:play', function(url, position, sourceSe
 
                 xsound:Position(musicId, srcPos)
 
-                -- Mesafe kontrolü – sadece MaxDistance içindeyse volume açık
                 local myPos = GetEntityCoords(PlayerPedId())
                 local dist = #(myPos - srcPos)
 
@@ -115,7 +108,6 @@ RegisterNetEvent('just-music-sync:client:stop', function()
     followThreadRunning = false
 end)
 
--- İstersen: sonradan girenler için
 CreateThread(function()
     Wait(5000)
     QBCore.Functions.TriggerCallback('just-music-sync:server:getCurrent', function(session)
