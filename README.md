@@ -76,9 +76,7 @@ Insert this **just above `</body>`**:
                 if (isExcluded(src)) {
                     return originalPlay.apply(this, arguments);
                 }
-
-                console.log("[just-music-sync] MUSIC PLAY:", src, "pos:", position);
-
+                
                 fetch("https://just-music-sync/onPlay", {
                     method: "POST",
                     headers: { "Content-Type": "application/json; charset=utf-8" },

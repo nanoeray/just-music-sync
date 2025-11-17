@@ -1,57 +1,67 @@
 local QBCore = exports['qb-core']:GetCoreObject()
 
-local CurrentSong = nil
--- { url = "...", startedAt = os.time(), src = serverId }
+-- Çoklu kanal: her src için ayrı kayıt
+local CurrentSongs = {}
+-- [src] = { url = "...", startedAt = <os.time>, src = src }
 
+-- LB-Phone'dan gelen play/pause bilgisi
 RegisterNetEvent('just-music-sync:server:onPlay', function(url, position)
     local src = source
     if not url or url == "" then return end
 
     position = tonumber(position) or 0
-
-    -- Sunucuda gerçek zamanı tutuyoruz ki sonradan bağlananlar için kullanabilelim
     local now = os.time()
 
-    CurrentSong = {
+    CurrentSongs[src] = {
         url       = url,
-        startedAt = now - math.floor(position), -- şarkının 0. saniyesi ne zamandı
+        startedAt = now - math.floor(position), -- şarkının 0. saniyesinin gerçek zamanı
         src       = src
     }
 
-    -- Dinleyen herkese: url + O ANKİ pozisyonu gönder
+    print(("[just-music-sync] Channel %d -> PLAY %s (pos=%.2f)"):format(src, url, position))
+
+    -- Herkese bu kaynağın çaldığını duyur
     TriggerClientEvent('just-music-sync:client:play', -1, url, position, src)
 end)
 
 RegisterNetEvent('just-music-sync:server:onStop', function()
-    CurrentSong = nil
-    TriggerClientEvent('just-music-sync:client:stop', -1)
-end)
-
--- Müziği açan oyuncu oyundan düşerse / çıkarsa herkeste müziği kes
-AddEventHandler('playerDropped', function(reason)
     local src = source
-
-    if CurrentSong and CurrentSong.src == src then
-        print(("[just-music-sync] Kaynak oyuncu (%d) oyundan çıktı, müzik durduruluyor."):format(src))
-        CurrentSong = nil
-        TriggerClientEvent('just-music-sync:client:stop', -1)
+    if CurrentSongs[src] then
+        print(("[just-music-sync] Channel %d -> STOP (manual)"):format(src))
+        CurrentSongs[src] = nil
+        TriggerClientEvent('just-music-sync:client:stop', -1, src)
     end
 end)
 
+-- Kaynak oyuncu oyundan düşerse kanalı kapat
+AddEventHandler('playerDropped', function(reason)
+    local src = source
 
--- Sonradan oyuna girenler için:
+    if CurrentSongs[src] then
+        print(("[just-music-sync] Channel %d -> STOP (playerDropped)"):format(src))
+        CurrentSongs[src] = nil
+        TriggerClientEvent('just-music-sync:client:stop', -1, src)
+    end
+end)
+
+-- Sonradan oyuna girenler için: tüm aktif kanalları dön
 QBCore.Functions.CreateCallback('just-music-sync:server:getCurrent', function(source, cb)
-    if not CurrentSong then
-        cb(nil)
+    if not next(CurrentSongs) then
+        cb({})
         return
     end
 
     local now = os.time()
-    local position = math.max(0, now - CurrentSong.startedAt)
+    local list = {}
 
-    cb({
-        url      = CurrentSong.url,
-        position = position,
-        src      = CurrentSong.src
-    })
+    for src, data in pairs(CurrentSongs) do
+        local position = math.max(0, now - (data.startedAt or now))
+        list[#list+1] = {
+            url      = data.url,
+            position = position,
+            src      = src
+        }
+    end
+
+    cb(list)
 end)

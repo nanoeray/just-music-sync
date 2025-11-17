@@ -1,11 +1,11 @@
 local QBCore = exports['qb-core']:GetCoreObject()
-local musicId = "lb_phone_synced_music"
-local MaxDistance = 15.0  -- ne kadar yakında duyulsun
+local MaxDistance = 15.0 -- kaç metreye kadar duyulsun
 
-local currentSourceServerId = nil
-local followThreadRunning = false
+-- Aktif müzik kaynaklarını takip
+local ActiveSources = {}        -- [src] = true
+local FollowThreadRunning = false
 
--- NUI'dan gelen play (url + position)
+-- NUI -> Lua: Play olayı
 RegisterNUICallback('onPlay', function(data, cb)
     local url = data and data.url
     local position = 0
@@ -21,98 +21,133 @@ RegisterNUICallback('onPlay', function(data, cb)
     cb({})
 end)
 
+-- NUI -> Lua: Stop olayı
 RegisterNUICallback('onStop', function(_, cb)
     TriggerServerEvent('just-music-sync:server:onStop')
     cb({})
 end)
 
+-- Server -> Client: Belirli bir source için müzik çalmaya başla/güncelle
 RegisterNetEvent('just-music-sync:client:play', function(url, position, sourceServerId)
     if not url or url == "" then return end
 
     local myServerId = GetPlayerServerId(PlayerId())
+    local xsound = exports['xsound']
+    local soundId = ("lb_music_%d"):format(sourceServerId)
+
+    -- Benim açtığım müzikse: sadece telefondan duyacağım, xsound çalmasın
     if myServerId == sourceServerId then
-        local xsound = exports['xsound']
-        if xsound:soundExists(musicId) then
-            xsound:Destroy(musicId)
+        if xsound:soundExists(soundId) then
+            xsound:Destroy(soundId)
         end
         return
     end
 
     position = tonumber(position) or 0
-    currentSourceServerId = sourceServerId
 
-    local xsound = exports['xsound']
-    if xsound:soundExists(musicId) then
-        xsound:Destroy(musicId)
+    -- Eski sesi sil
+    if xsound:soundExists(soundId) then
+        xsound:Destroy(soundId)
     end
 
+    -- Bu source şu an benim için stream ediliyor mu?
     local playerId = GetPlayerFromServerId(sourceServerId)
     if playerId == -1 then
-        currentSourceServerId = nil
+        -- Uzakta / loaded değil -> hiç çalma
+        ActiveSources[sourceServerId] = nil
         return
     end
 
     local ped = GetPlayerPed(playerId)
     local pos = GetEntityCoords(ped)
 
-    xsound:PlayUrlPos(musicId, url, 0.25, pos, true)
-    xsound:setSoundDynamic(musicId, true)
-    xsound:Distance(musicId, MaxDistance)
-    xsound:setVolumeMax(musicId, 0.25)
+    -- 3D pozisyonlu ses
+    xsound:PlayUrlPos(soundId, url, 0.25, pos, true)
+    xsound:setSoundDynamic(soundId, true)
+    xsound:Distance(soundId, MaxDistance)
+    xsound:setVolumeMax(soundId, 0.25)
 
-    xsound:setTimeStamp(musicId, position)
+    -- Pause/continue için: doğrudan verilen pozisyona sar
+    xsound:setTimeStamp(soundId, position)
 
-    if not followThreadRunning then
-        followThreadRunning = true
+    -- Bu kaynağı aktif listeye ekle
+    ActiveSources[sourceServerId] = true
+
+    -- Pozisyon takip thread'i
+    if not FollowThreadRunning then
+        FollowThreadRunning = true
 
         CreateThread(function()
-            while followThreadRunning do
+            while FollowThreadRunning do
                 Wait(250)
 
-                if not xsound:soundExists(musicId) then
-                    followThreadRunning = false
+                if not next(ActiveSources) then
+                    FollowThreadRunning = false
                     break
                 end
 
-                if not currentSourceServerId then goto continue end
+                local myPed = PlayerPedId()
+                local myPos = GetEntityCoords(myPed)
+                local xs = exports['xsound']
 
-                local srcPlayerId = GetPlayerFromServerId(currentSourceServerId)
-                if srcPlayerId == -1 then goto continue end
+                for src, _ in pairs(ActiveSources) do
+                    local sId = ("lb_music_%d"):format(src)
 
-                local srcPed = GetPlayerPed(srcPlayerId)
-                local srcPos = GetEntityCoords(srcPed)
+                    if not xs:soundExists(sId) then
+                        ActiveSources[src] = nil
+                    else
+                        local pId = GetPlayerFromServerId(src)
 
-                xsound:Position(musicId, srcPos)
+                        if pId == -1 then
+                            -- Artık stream edilmiyorsa sesi kıs
+                            xs:setVolumeMax(sId, 0.0)
+                        else
+                            local sPed = GetPlayerPed(pId)
+                            local sPos = GetEntityCoords(sPed)
 
-                local myPos = GetEntityCoords(PlayerPedId())
-                local dist = #(myPos - srcPos)
+                            -- Sesi kaynağın yeni konumuna taşı
+                            xs:Position(sId, sPos)
 
-                if dist > MaxDistance then
-                    xsound:setVolumeMax(musicId, 0.0)
-                else
-                    xsound:setVolumeMax(musicId, 0.25)
+                            -- Mesafeye göre volume kontrolü (isteğe bağlı)
+                            local dist = #(myPos - sPos)
+                            if dist > MaxDistance then
+                                xs:setVolumeMax(sId, 0.0)
+                            else
+                                xs:setVolumeMax(sId, 0.25)
+                            end
+                        end
+                    end
                 end
-
-                ::continue::
             end
         end)
     end
 end)
 
-RegisterNetEvent('just-music-sync:client:stop', function()
+-- Server -> Client: Belirli bir source için müziği durdur
+RegisterNetEvent('just-music-sync:client:stop', function(sourceServerId)
     local xsound = exports['xsound']
-    if xsound:soundExists(musicId) then
-        xsound:Destroy(musicId)
+    local soundId = ("lb_music_%d"):format(sourceServerId)
+
+    if xsound:soundExists(soundId) then
+        xsound:Destroy(soundId)
     end
-    currentSourceServerId = nil
-    followThreadRunning = false
+
+    ActiveSources[sourceServerId] = nil
+
+    if not next(ActiveSources) then
+        FollowThreadRunning = false
+    end
 end)
 
-CreateThread(function()
-    Wait(5000)
-    QBCore.Functions.TriggerCallback('just-music-sync:server:getCurrent', function(session)
-        if session and session.url then
-            TriggerEvent('just-music-sync:client:play', session.url, session.position, session.src)
+-- Oyuncu şehre girdiğinde: o anda çalan tüm kanalları çek
+RegisterNetEvent('QBCore:Client:OnPlayerLoaded', function()
+    QBCore.Functions.TriggerCallback('just-music-sync:server:getCurrent', function(list)
+        if not list or #list == 0 then return end
+
+        for _, song in ipairs(list) do
+            if song.url and song.src then
+                TriggerEvent('just-music-sync:client:play', song.url, song.position or 0, song.src)
+            end
         end
     end)
 end)
